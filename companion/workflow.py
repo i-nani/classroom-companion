@@ -5,6 +5,7 @@ from .store import add_class, digest, event, invite, local, membership, person, 
 
 STAFF_HELP = ("/classes · /class ID · /newclass NAME · /roster · /student NAME · /invite PERSON\n"
              "Describe work and a due date to draft for the class, or /to 2,3 TASK.\n"
+             "Manual class draft: /draft YYYY-MM-DD HH:MM | TITLE | INSTRUCTIONS\n"
              "/publish ID · /edit ID NEW DUE DATE · /clarify ID TEXT · /cancel ID\n"
              "/summary · /feedback SUBMISSION revise|complete MESSAGE · /list")
 STUDENT_HELP = ("Send a progress update, or choose work with /progress ID MESSAGE. "
@@ -130,7 +131,7 @@ def teacher(db,user,cls,cmd,args,raw,model,at):
             announce(db,updated,cls,prefix)
         event(db,cid,aid,pid,prefix,at)
         return prefix+" · "+format_task(updated,cls["tz"])
-    if cmd.startswith("/") and cmd!="/to":
+    if cmd.startswith("/") and cmd not in ("/to", "/draft"):
         return STAFF_HELP
     ids = {p["id"] for p in roster(db,cid)}
     if cmd=="/to":
@@ -140,7 +141,20 @@ def teacher(db,user,cls,cmd,args,raw,model,at):
         ids = chosen
     if not ids:
         raise ValueError("Add students before drafting work.")
-    data = lm.ask(model,"assignment",dict(facts,message=body if cmd=="/to" else raw))
+    if cmd == "/draft":
+        parts = [part.strip() for part in args.split("|", 2)]
+        if len(parts) != 3 or not all(parts):
+            raise ValueError("Use /draft YYYY-MM-DD HH:MM | TITLE | INSTRUCTIONS")
+        when, title, instructions = parts
+        if len(title) > 120 or len(instructions) > 1500:
+            raise ValueError("Use up to 120 characters for the title and 1500 for the instructions.")
+        try:
+            date = datetime.strptime(when, "%Y-%m-%d %H:%M")
+        except ValueError:
+            raise ValueError("Use the class's local date and time, for example 2026-11-26 18:00.") from None
+        data = {"due_local": date.isoformat(timespec="minutes"), "title": title, "instructions": instructions}
+    else:
+        data = lm.ask(model,"assignment",dict(facts,message=body if cmd=="/to" else raw))
     due = lm.deadline(data,cls["tz"],at)
     aid = db.execute("INSERT INTO assignments(class_id,creator,title,instructions,due) VALUES(?,?,?,?,?)",
                      (cid,pid,lm.field(data,"title",120),lm.field(data,"instructions"),due)).lastrowid
